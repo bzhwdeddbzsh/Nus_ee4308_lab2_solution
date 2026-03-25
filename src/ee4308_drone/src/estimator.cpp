@@ -164,6 +164,30 @@ namespace ee4308::drone
         }
 
         // if in range, write to Ysonar_, and do the KF correction.
+        // H = [1, 0]， only measuring the position, not velocity.
+
+        // Innovation : the difference between measurement and prediction, Y - H*X = Y - Xz_(0)
+        double innov = Ysonar_ - Xz_(0);
+
+        // Innovation covariance（scalar）：H * Pz_ * H^T + R
+        double S = Pz_(0, 0) + var_sonar_;
+
+        // Kalman gain（2×1）：Pz_ * H^T / S = 第一列 / S
+        Eigen::Vector2d K;
+        K(0) = Pz_(0, 0) / S;
+        K(1) = Pz_(1, 0) / S;
+
+        // Update state estimate：X = X + K * innov
+        Xz_ = Xz_ + K * innov;
+
+        // Update covariance：P = P - K * H * P
+        // H = [1,0]， so only the first column of Pz_ is used.
+        double P00 = Pz_(0, 0);
+        double P01 = Pz_(0, 1);
+        Pz_(0, 0) -= K(0) * P00;
+        Pz_(0, 1) -= K(0) * P01;
+        Pz_(1, 0) -= K(1) * P00;
+        Pz_(1, 1) -= K(1) * P01;
     }
 
     // ================================ Magnetic sub callback / EKF Correction ========================================
@@ -235,8 +259,24 @@ namespace ee4308::drone
         // std::cos(), std::sin()
         // =========
 
-        // rewrite or delete the following
-        (void) msg;
+        // Constructing a state transition matrix F (2x2)
+        Eigen::Matrix2d F;
+        F << 1, dt,
+             0, 1;
+
+        // Construct the input matrix W (2x1)
+        Eigen::Vector2d W;
+        W << 0.5 * dt * dt,
+             dt;
+
+        // Calculate the true acceleration in the z-direction
+        double a_z = msg.linear_acceleration.z - GRAVITY;
+
+        // KF Prediction: Update z-axis state
+        Xz_ = F * Xz_ + W * a_z;
+
+        // KF Prediction: Update z-axis covariance
+        Pz_ = F * Pz_ * F.transpose() + W * var_imu_z_ * W.transpose();
     }
 
     void Estimator::callbackSubTrueOdom_(const nav_msgs::msg::Odometry msg)
